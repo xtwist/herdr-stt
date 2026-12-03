@@ -11,11 +11,24 @@ if [[ "$ACCELERATOR" == auto ]]; then
         ACCELERATOR=cuda
     fi
 fi
+EXTRAS=()
 case "$ACCELERATOR" in
-    cuda) uv sync --project "$PROJECT_ROOT/python" --locked --no-dev --no-editable --extra cuda ;;
-    cpu) uv sync --project "$PROJECT_ROOT/python" --locked --no-dev --no-editable ;;
+    cuda) EXTRAS+=(--extra cuda) ;;
+    cpu) ;;
     *) echo "HERDR_STT_ACCELERATOR must be auto, cpu or cuda" >&2; exit 1 ;;
 esac
+case "${HERDR_STT_GIGAAM:-0}" in
+    1)
+        if [[ "$ACCELERATOR" == cuda ]]; then
+            EXTRAS+=(--extra gigaam-cuda)
+        else
+            EXTRAS+=(--extra gigaam)
+        fi
+        ;;
+    0) ;;
+    *) echo "HERDR_STT_GIGAAM must be 0 or 1" >&2; exit 1 ;;
+esac
+uv sync --project "$PROJECT_ROOT/python" --locked --no-dev --no-editable "${EXTRAS[@]}"
 cargo build --manifest-path "$PROJECT_ROOT/Cargo.toml" --release --locked
 install -d "$PROJECT_ROOT/bin"
 install -m 0755 "$PROJECT_ROOT/target/release/herdr-stt" "$PROJECT_ROOT/bin/herdr-stt"
