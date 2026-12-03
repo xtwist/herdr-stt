@@ -32,14 +32,15 @@ herdr plugin install xtwist/herdr-stt
 herdr plugin action invoke herdr.stt.setup
 ```
 
-`setup` initializes services and config without loading a model. Configure the keyboard binding
-from README. The runtime startup hook repeats setup idempotently. The build hook never modifies
-user config or starts services. A source archive is for manual/local installation; the Herdr CLI
-installs from GitHub shorthand, not from an archive path.
+The `setup` action initializes services and config and offers `Ctrl+Alt+V` for voice input.
+The runtime startup hook initializes services and config without editing the shortcut. The build
+hook installs dependencies and compiles the binaries. Use `scripts/install-local.sh` for a
+source archive and GitHub shorthand for a Herdr-managed install.
 
 ## Upgrades
 
-Reinstall the GitHub source to update a managed plugin. Locally linked plugins must first be
+Reinstall the GitHub source to update a managed plugin. Set `HERDR_STT_GIGAAM=1` for an
+installation that uses GigaAM. Locally linked plugins must first be
 unlinked to switch to a GitHub-managed installation. Configuration and state live outside the
 managed source checkout and are preserved. Version 0.3 reads 0.2 configuration and historical
 transcripts. Runtime API version 3 requires restarting an older daemon; `herdr-stt reload` does

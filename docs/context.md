@@ -8,7 +8,7 @@ continues to work. `transcription.initial_prompt` and `transcription.hotwords` r
 | `context.text` | Shared background prose | Empty |
 | `context.files` | Explicit UTF-8 reference files | Empty |
 | `context.hotwords` | Names and preferred spellings | Empty |
-| `context.language` | Whisper code (`ru`, `uk`, `en`, etc.) or `auto` | Auto |
+| `context.language` | Model language code or `auto` | Auto |
 | `context.default_profile` | Profile used when no binding or explicit choice applies | None |
 | `context.profiles.NAME` | `text`, `files`, `hotwords`, `language` for a named profile | Empty |
 | `context.bindings` | Array of `{ path, profile }` directory bindings | Empty |
@@ -34,8 +34,9 @@ Repository vocabulary remains controlled separately by `[vocabulary]`.
 4. Hotwords are combined in this order: command line, profile, global context, legacy
    transcription terms, workspace/repository terms. Duplicates are removed without regard to
    letter case; the first spelling wins. Each term is bounded to 120 characters.
-5. Language precedence is command line, profile, global. Use `auto` to undo a forced language.
-   An explicit language disables per-segment multilingual detection for that request.
+5. Language precedence is command line, profile, global. With Whisper, an explicit language
+   disables per-segment multilingual detection. GigaAM recognizes Russian and English
+   automatically and accepts `auto`, `ru`, and `en`. Use `auto` for mixed speech.
 
 Bindings match canonical directory ancestors (including symlinks), never textual prefixes.
 Missing bound directories do not match. Relative binding and configured file paths resolve
