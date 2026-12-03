@@ -7,8 +7,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
+STT_UNIT = "herdr-stt.service"
+CORRECTOR_UNIT = "herdr-stt-corrector.service"
 TRAY_UNIT = "herdr-stt-tray.service"
 
 
@@ -45,7 +48,7 @@ def render_units(root: Path, config: Path, state: Path) -> dict[str, str]:
         "@DAEMON_BINARY@": systemd_quote(str(root / "bin/herdr-sttd"), command=True),
     }
     units = {}
-    for name in ("herdr-stt.service", "herdr-stt-corrector.service", TRAY_UNIT):
+    for name in (STT_UNIT, CORRECTOR_UNIT, TRAY_UNIT):
         content = (root / "systemd" / f"{name}.in").read_text()
         for marker, value in replacements.items():
             content = content.replace(marker, value)
@@ -79,7 +82,11 @@ def setup(root: Path, config: Path, state: Path, unit_dir: Path, *, activate: bo
     if changed:
         subprocess.run([*systemctl, "daemon-reload"], check=True)
     # Refresh existing services with changed definitions without loading models on first setup.
-    speech_units = [name for name in changed if name != TRAY_UNIT]
+    speech_units = [STT_UNIT] if STT_UNIT in changed else []
+    if CORRECTOR_UNIT in changed:
+        correction = tomllib.loads(config.read_text()).get("correction", {})
+        if correction.get("enabled") is True and correction.get("backend", "managed") == "managed":
+            speech_units.append(CORRECTOR_UNIT)
     if speech_units:
         subprocess.run([*systemctl, "try-restart", *speech_units], check=True)
 

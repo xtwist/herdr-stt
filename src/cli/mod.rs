@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 mod evaluation;
 use crate::client;
-use crate::config::Config;
+use crate::config::{Config, CorrectionBackend};
 use crate::herdr;
 use evaluation::{benchmark_command, history_command};
 mod routing;
@@ -131,7 +131,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Reload config by restarting the daemon and any active managed corrector.
+    /// Reload config and stop the managed corrector when it is disabled.
     Reload,
     /// Install or inspect the optional local Qwen corrector.
     Corrector {
@@ -486,8 +486,21 @@ async fn doctor(json_output: bool) -> Result<()> {
 }
 
 async fn reload() -> Result<()> {
-    Config::load()?;
+    let config = Config::load()?;
     setup(false)?;
+    let managed_corrector =
+        config.correction.enabled && config.correction.backend == CorrectionBackend::Managed;
+    if !managed_corrector {
+        let output = Command::new("systemctl")
+            .args(["--user", "stop", "herdr-stt-corrector.service"])
+            .output()
+            .context("failed to stop the managed corrector")?;
+        anyhow::ensure!(
+            output.status.success(),
+            "failed to stop herdr-stt-corrector.service: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
     let output = Command::new("systemctl")
         .args(["--user", "restart", "herdr-stt.service"])
         .output()
@@ -497,9 +510,11 @@ async fn reload() -> Result<()> {
         "failed to restart herdr-stt.service: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    let _ = Command::new("systemctl")
-        .args(["--user", "try-restart", "herdr-stt-corrector.service"])
-        .status();
+    if managed_corrector {
+        let _ = Command::new("systemctl")
+            .args(["--user", "try-restart", "herdr-stt-corrector.service"])
+            .status();
+    }
     ensure_daemon().await?;
     println!("Herdr STT configuration reloaded");
     Ok(())

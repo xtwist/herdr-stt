@@ -2,7 +2,7 @@ id = "herdr.stt"
 name = "Voice Input"
 version = "0.3.0"
 min_herdr_version = "0.8.2"
-description = "Local Whisper dictation with context profiles, project vocabulary and optional Qwen correction"
+description = "Local voice dictation into Herdr panes with Whisper or GigaAM"
 platforms = ["linux"]
 
 [[build]]
@@ -14,9 +14,9 @@ command = ["bin/herdr-stt", "setup"]
 
 [[actions]]
 id = "setup"
-title = "Voice input: initialize settings and services"
+title = "Voice input: set up dictation and its keyboard shortcut"
 contexts = ["pane", "workspace"]
-command = ["bin/herdr-stt", "setup"]
+command = ["bin/herdr-stt", "setup", "--keybinding"]
 
 [[actions]]
 id = "reload"
