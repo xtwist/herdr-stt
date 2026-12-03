@@ -48,12 +48,12 @@ pub fn asr_quality(transcript: &WorkerTranscript, config: &CorrectionConfig) -> 
     let min_segment = transcript
         .segments
         .iter()
-        .map(|segment| segment.avg_logprob)
+        .filter_map(|segment| segment.avg_logprob)
         .reduce(f64::min);
     let probabilities = transcript
         .segments
         .iter()
-        .flat_map(|segment| segment.words.iter().map(|word| word.probability))
+        .flat_map(|segment| segment.words.iter().filter_map(|word| word.probability))
         .collect::<Vec<_>>();
     let min_word = probabilities.iter().copied().reduce(f64::min);
     let low_count = probabilities
@@ -65,7 +65,11 @@ pub fn asr_quality(transcript: &WorkerTranscript, config: &CorrectionConfig) -> 
         min_word_probability: min_word,
         low_confidence_word_ratio: (!probabilities.is_empty())
             .then_some(low_count as f64 / probabilities.len() as f64),
-        word_count: probabilities.len(),
+        word_count: transcript
+            .segments
+            .iter()
+            .map(|segment| segment.words.len())
+            .sum(),
     }
 }
 
@@ -519,6 +523,25 @@ mod tests {
         );
         assert_eq!(text, "проверь юзернейм парсер, не меняй порт 8080");
         assert_eq!((applied, rejected), (0, 1));
+    }
+
+    #[test]
+    fn quality_preserves_unscored_words_without_triggering_confidence_thresholds() {
+        let transcript: WorkerTranscript = serde_json::from_value(serde_json::json!({
+            "text": "Привет",
+            "duration_seconds": 1.0,
+            "segments": [{
+                "start": 0.0, "end": 1.0, "text": "Привет",
+                "avg_logprob": null, "no_speech_prob": null,
+                "words": [{"start": 0.1, "end": 0.7, "word": "Привет", "probability": null}]
+            }]
+        }))
+        .unwrap();
+        let quality = asr_quality(&transcript, &CorrectionConfig::default());
+        assert_eq!(quality.word_count, 1);
+        assert_eq!(quality.min_segment_avg_logprob, None);
+        assert_eq!(quality.min_word_probability, None);
+        assert_eq!(quality.low_confidence_word_ratio, None);
     }
 
     fn worker_transcript(text: &str) -> WorkerTranscript {

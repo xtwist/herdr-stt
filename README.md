@@ -1,9 +1,9 @@
 # Herdr STT
 
 Local speech-to-text for Herdr: a Rust daemon records the PipeWire default microphone, a
-long-lived `faster-whisper` worker transcribes it, and a Herdr plugin routes the result to the pane
-where recording started. An optional repo-aware Qwen corrector can repair uncertain ASR text
-without being allowed to change voice-command routing.
+long-lived worker transcribes it with Whisper or GigaAM, and a Herdr plugin routes the result to
+the pane where recording started. An optional repo-aware Qwen corrector can repair uncertain ASR
+text without being allowed to change voice-command routing.
 
 ## Install
 
@@ -92,6 +92,31 @@ herdr plugin config-dir herdr.stt
 
 The installer copies a legacy `~/.config/herdr-stt/config.toml` when the new config does not yet
 exist. After editing the file, apply it with `herdr-stt reload`.
+
+## Optional GigaAM v4
+
+[GigaAM v4 RNN-T](https://github.com/salute-developers/GigaAM) transcribes Russian and English,
+including mixed-language dictation, locally. Install the `ffmpeg` package so `ffmpeg` and
+`ffprobe` are available. For a local installation, run:
+
+```bash
+HERDR_STT_GIGAAM=1 ./scripts/install-local.sh
+```
+
+For a GitHub-managed installation, run `HERDR_STT_GIGAAM=1 herdr plugin install xtwist/herdr-stt`.
+Set the same environment variable when updating the plugin. The installer selects the PyTorch
+build with the same `HERDR_STT_ACCELERATOR=auto|cpu|cuda` option used for Whisper.
+
+Set `name = "gigaam-v4-rnnt"` in the existing `[model]` section of `config.toml`, then run
+`herdr-stt reload`. Keep `device = "cuda"` for a CUDA install or use `device = "cpu"` for CPU.
+GigaAM uses FP16 on CUDA, FP32 on CPU, and honors `cpu_fallback`. Its weights download on first use.
+Set `name = "large-v3-turbo"` and reload to return to the default Whisper model.
+
+GigaAM recognizes both languages automatically. Use `language = "auto"` for mixed speech.
+Prompts, hotwords, and beam settings apply to Whisper. The optional corrector can still use
+repository vocabulary and context with GigaAM. GigaAM provides word timestamps when correction
+is enabled. Whisper confidence scores are unavailable with GigaAM. Long recordings use GigaAM's
+speech segmentation even when `vad_filter` is disabled.
 
 ## Recognition context
 

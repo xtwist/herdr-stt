@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
-from herdr_stt_worker.worker import TranscriptionSettings, make_result, prepare_hints, transcribe
+from herdr_stt_worker.worker import (
+    TranscriptionSettings,
+    make_result,
+    prepare_hints,
+    transcribe,
+    transcribe_gigaam,
+)
 
 
 @dataclass
@@ -104,8 +111,6 @@ def test_rejects_invalid_recognition_context(field, value) -> None:
 
 
 def test_prompt_and_hotwords_share_budget_and_preserve_priority() -> None:
-    from types import SimpleNamespace
-
     class Tokenizer:
         def encode(self, text, **_options):
             return SimpleNamespace(ids=[ord(char) for char in text])
@@ -120,3 +125,46 @@ def test_prompt_and_hotwords_share_budget_and_preserve_priority() -> None:
     assert prompt == [ord(char) for char in " Short"]
     assert hotwords == "Rust"
     assert not truncated
+
+
+@pytest.mark.parametrize(
+    "duration,vad_filter,longform", [(4.0, False, False), (4.0, True, True), (31.0, False, True)]
+)
+def test_gigaam_uses_e2e_head_and_preserves_missing_confidence(
+    monkeypatch, duration, vad_filter, longform
+):
+    monkeypatch.setattr(
+        "herdr_stt_worker.worker.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=str(duration)),
+    )
+    word = SimpleNamespace(text="Привет", start=0.1, end=0.7)
+    calls = []
+
+    def short(_path, **options):
+        calls.append(("short", options))
+        return {"e2e": SimpleNamespace(text="Привет, world!", words=[word])}
+
+    def long(_path, **options):
+        calls.append(("long", options))
+        return {"e2e": SimpleNamespace(segments=[
+            SimpleNamespace(text="Привет,", start=0.0, end=1.0, words=[word]),
+            SimpleNamespace(text="world!", start=duration - 1.0, end=duration, words=[]),
+        ])}
+
+    model = SimpleNamespace(transcribe=short, transcribe_longform=long)
+    result = transcribe_gigaam(
+        model,
+        {"audio_path": "test.wav", "language": "ru", "hotwords": ["Redis"]},
+        TranscriptionSettings(vad_filter=vad_filter, word_timestamps=True),
+    )
+    assert result["text"] == "Привет, world!"
+    assert result["language"] is None
+    assert result["duration_seconds"] == duration
+    assert result["duration_after_vad_seconds"] == (2.0 if longform else duration)
+    segment = result["segments"][0]
+    assert segment["avg_logprob"] is None
+    assert segment["words"] == [{"word": "Привет", "start": 0.1, "end": 0.7, "probability": None}]
+    if longform:
+        assert calls == [("long", {"min_silence_duration": 0.5, "word_timestamps": True})]
+    else:
+        assert calls == [("short", {"word_timestamps": True})]

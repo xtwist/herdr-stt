@@ -1,6 +1,8 @@
 [model]
+# Use "gigaam-v4-rnnt" with the optional GigaAM installation for Russian and English.
 name = "large-v3-turbo"
 device = "cuda"
+# Compute types below apply to Whisper. GigaAM uses FP16 on CUDA and FP32 on CPU.
 compute_type = "int8_float16"
 cpu_fallback = true
 cpu_compute_type = "int8"

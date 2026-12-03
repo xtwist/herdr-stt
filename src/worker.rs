@@ -34,8 +34,8 @@ pub struct WorkerSegment {
     pub start: f64,
     pub end: f64,
     pub text: String,
-    pub avg_logprob: f64,
-    pub no_speech_prob: f64,
+    pub avg_logprob: Option<f64>,
+    pub no_speech_prob: Option<f64>,
     #[serde(default)]
     pub words: Vec<WorkerWord>,
 }
@@ -45,7 +45,7 @@ pub struct WorkerWord {
     pub start: f64,
     pub end: f64,
     pub word: String,
-    pub probability: f64,
+    pub probability: Option<f64>,
 }
 
 pub struct WorkerSupervisor {
