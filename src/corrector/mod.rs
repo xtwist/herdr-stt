@@ -350,7 +350,7 @@ fn sanitize_error(error: &anyhow::Error) -> String {
 mod tests {
     use super::backend::managed_response_format;
     use super::validation::{preserve_numbers, preserve_protected_words};
-    use super::{TextEdit, apply_validated_edits, correct};
+    use super::{TextEdit, apply_validated_edits, asr_quality, correct};
     use crate::config::{CorrectionBackend, CorrectionConfig, CorrectionTrigger};
     use crate::vocabulary::ProjectVocabulary;
     use crate::worker::WorkerTranscript;
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn quality_preserves_unscored_words_without_triggering_confidence_thresholds() {
-        let transcript: WorkerTranscript = serde_json::from_value(serde_json::json!({
+        let transcript: WorkerTranscript = serde_json::from_value(json!({
             "text": "Привет",
             "duration_seconds": 1.0,
             "segments": [{
