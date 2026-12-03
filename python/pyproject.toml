@@ -1,7 +1,7 @@
 [project]
 name = "herdr-stt-worker"
 version = "0.3.0"
-description = "Long-lived faster-whisper worker for herdr-sttd"
+description = "Long-lived speech recognition worker for herdr-sttd"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "faster-whisper==1.2.1",
@@ -12,6 +12,40 @@ cuda = [
   "nvidia-cublas-cu12>=12,<13; sys_platform == 'linux' and platform_machine == 'x86_64'",
   "nvidia-cudnn-cu12>=9,<10; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+gigaam = [
+  "gigaam[torch]; sys_platform == 'linux'",
+  "torch==2.11.0; sys_platform == 'linux'",
+  "torchaudio==2.11.0; sys_platform == 'linux'",
+]
+gigaam-cuda = [
+  "gigaam[torch]; sys_platform == 'linux'",
+  "torch==2.11.0; sys_platform == 'linux'",
+  "torchaudio==2.11.0; sys_platform == 'linux'",
+]
+
+[tool.uv]
+conflicts = [[{ extra = "gigaam" }, { extra = "gigaam-cuda" }]]
+
+[tool.uv.sources]
+gigaam = { git = "https://github.com/salute-developers/GigaAM.git", rev = "e9bbf2e773eedd217c6f0d3b89b9728c41332b7d" }
+torch = [
+  { index = "pytorch-cpu", extra = "gigaam" },
+  { index = "pytorch-cu128", extra = "gigaam-cuda" },
+]
+torchaudio = [
+  { index = "pytorch-cpu", extra = "gigaam" },
+  { index = "pytorch-cu128", extra = "gigaam-cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [dependency-groups]
 dev = [

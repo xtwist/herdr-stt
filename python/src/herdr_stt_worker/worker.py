@@ -3,12 +3,17 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shutil
+import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 LOG = logging.getLogger("herdr_stt_worker")
+GIGAAM_MODEL = "gigaam-v4-rnnt"
+GIGAAM_MAX_SHORT_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -32,7 +37,7 @@ def disable_onnx_telemetry() -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Long-lived faster-whisper JSON-lines worker")
+    parser = argparse.ArgumentParser(description="Long-lived speech recognition JSON-lines worker")
     parser.add_argument("--model", default="large-v3-turbo")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--compute-type", default="int8_float16")
@@ -55,6 +60,9 @@ def emit(message: dict[str, Any]) -> None:
 
 
 def load_model(args: argparse.Namespace) -> tuple[Any, str, str]:
+    if args.model == GIGAAM_MODEL:
+        return load_gigaam(args)
+
     from faster_whisper import WhisperModel
 
     try:
@@ -68,12 +76,44 @@ def load_model(args: argparse.Namespace) -> tuple[Any, str, str]:
         return model, "cpu", args.cpu_compute_type
 
 
-def transcribe(
-    model: Any, request: dict[str, Any], settings: TranscriptionSettings
-) -> dict[str, Any]:
+def load_gigaam(args: argparse.Namespace) -> tuple[Any, str, str]:
+    try:
+        import gigaam
+    except ModuleNotFoundError as error:
+        if error.name != "gigaam":
+            raise
+        raise RuntimeError(
+            f"{GIGAAM_MODEL} requires the optional GigaAM dependencies. "
+            "Rebuild with HERDR_STT_GIGAAM=1."
+        ) from error
+
+    for tool in ("ffmpeg", "ffprobe"):
+        if shutil.which(tool) is None:
+            raise RuntimeError(f"{GIGAAM_MODEL} requires {tool} on PATH")
+
+    fp16_encoder = args.device.split(":", 1)[0] == "cuda"
+    try:
+        model = gigaam.load_model("v4_rnnt", device=args.device, fp16_encoder=fp16_encoder)
+    except Exception as error:
+        if not args.cpu_fallback or args.device == "cpu":
+            raise
+        LOG.warning("GigaAM model load failed on %s; falling back to CPU: %s", args.device, error)
+        model = gigaam.load_model("v4_rnnt", device="cpu", fp16_encoder=False)
+        return model, "cpu", "float32"
+    return model, args.device, "float16" if fp16_encoder else "float32"
+
+
+def request_audio_path(request: dict[str, Any]) -> str:
     audio_path = request.get("audio_path")
     if not isinstance(audio_path, str) or not audio_path:
         raise ValueError("audio_path must be a non-empty string")
+    return audio_path
+
+
+def transcribe(
+    model: Any, request: dict[str, Any], settings: TranscriptionSettings
+) -> dict[str, Any]:
+    audio_path = request_audio_path(request)
     raw_hotwords = request.get("hotwords", [])
     if not isinstance(raw_hotwords, list) or not all(
         isinstance(word, str) for word in raw_hotwords
@@ -108,6 +148,55 @@ def transcribe(
     return result
 
 
+def transcribe_gigaam(
+    model: Any, request: dict[str, Any], settings: TranscriptionSettings
+) -> dict[str, Any]:
+    audio_path = request_audio_path(request)
+    if request.get("language") not in (None, "ru", "en"):
+        raise ValueError(f"{GIGAAM_MODEL} supports Russian and English (ru, en, or auto)")
+
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", "-i", audio_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode:
+        raise ValueError(f"Failed to read audio: {probe.stderr.strip()}")
+    duration = probe.stdout.strip()
+    if duration in ("", "N/A"):
+        from gigaam.preprocess import SAMPLE_RATE, load_audio
+
+        duration_seconds = len(load_audio(audio_path)) / SAMPLE_RATE
+    else:
+        duration_seconds = float(duration)
+
+    if settings.vad_filter or duration_seconds >= GIGAAM_MAX_SHORT_SECONDS:
+        decoded = model.transcribe_longform(
+            audio_path,
+            min_silence_duration=settings.min_silence_duration_ms / 1_000,
+            word_timestamps=settings.word_timestamps,
+        )["e2e"]
+        segments = decoded.segments
+        speech_seconds = sum(segment.end - segment.start for segment in segments)
+    else:
+        decoded = model.transcribe(audio_path, word_timestamps=settings.word_timestamps)["e2e"]
+        segments = (
+            [SimpleNamespace(text=decoded.text, start=0, end=duration_seconds, words=decoded.words)]
+            if decoded.text
+            else []
+        )
+        speech_seconds = duration_seconds
+    info = SimpleNamespace(
+        duration=duration_seconds,
+        duration_after_vad=speech_seconds,
+    )
+    return make_result(segments, info, separator=" ")
+
+
 def prepare_hints(model: Any, prompt: str, hotwords: str) -> tuple[Any, str, bool]:
     """Share Whisper's previous-text budget between context and hotwords.
 
@@ -134,9 +223,9 @@ def prepare_hints(model: Any, prompt: str, hotwords: str) -> tuple[Any, str, boo
     return prompt_tokens[:prompt_budget], ", ".join(selected), truncated
 
 
-def make_result(segments: Iterable[Any], info: Any) -> dict[str, Any]:
+def make_result(segments: Iterable[Any], info: Any, *, separator: str = "") -> dict[str, Any]:
     materialized = list(segments)
-    text = "".join(segment.text for segment in materialized).strip()
+    text = separator.join(segment.text for segment in materialized).strip()
     segment_results = []
     for segment in materialized:
         words = getattr(segment, "words", None) or []
@@ -145,14 +234,14 @@ def make_result(segments: Iterable[Any], info: Any) -> dict[str, Any]:
                 "start": float(getattr(segment, "start", 0.0)),
                 "end": float(getattr(segment, "end", 0.0)),
                 "text": str(getattr(segment, "text", "")),
-                "avg_logprob": float(getattr(segment, "avg_logprob", 0.0)),
-                "no_speech_prob": float(getattr(segment, "no_speech_prob", 0.0)),
+                "avg_logprob": _optional_float(getattr(segment, "avg_logprob", None)),
+                "no_speech_prob": _optional_float(getattr(segment, "no_speech_prob", None)),
                 "words": [
                     {
                         "start": float(getattr(word, "start", 0.0)),
                         "end": float(getattr(word, "end", 0.0)),
-                        "word": str(getattr(word, "word", "")),
-                        "probability": float(getattr(word, "probability", 0.0)),
+                        "word": str(getattr(word, "word", getattr(word, "text", ""))),
+                        "probability": _optional_float(getattr(word, "probability", None)),
                     }
                     for word in words
                 ],
@@ -172,7 +261,11 @@ def _optional_float(value: Any) -> float | None:
     return None if value is None else float(value)
 
 
-def serve(model: Any, settings: TranscriptionSettings) -> None:
+def serve(
+    model: Any,
+    settings: TranscriptionSettings,
+    transcriber: Callable[[Any, dict[str, Any], TranscriptionSettings], dict[str, Any]],
+) -> None:
     for line in sys.stdin:
         request: Any = None
         try:
@@ -180,7 +273,7 @@ def serve(model: Any, settings: TranscriptionSettings) -> None:
             request_id = request.get("id")
             if request.get("method") != "transcribe":
                 raise ValueError(f"unknown method: {request.get('method')}")
-            result = transcribe(model, request, settings)
+            result = transcriber(model, request, settings)
             emit({"type": "response", "id": request_id, "ok": True, "result": result})
         except Exception as error:
             LOG.exception("transcription request failed")
@@ -222,6 +315,7 @@ def main() -> int:
                 condition_on_previous_text=not args.no_condition_on_previous_text,
                 word_timestamps=args.word_timestamps,
             ),
+            transcribe_gigaam if args.model == GIGAAM_MODEL else transcribe,
         )
         return 0
     except Exception as error:
